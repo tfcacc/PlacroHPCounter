@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBS Board Game HP Counter</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP & Orbitron (数字用) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800;900&family=Noto+Sans+JP:wght@700;900&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --font-num: 'Orbitron', 'Inter', sans-serif;
+      --font-ui: 'Inter', 'Noto Sans JP', sans-serif;
+    }
+
+    body {
+      font-family: var(--font-ui);
+      background-color: transparent;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      transition: background-color 0.25s ease;
+    }
+
+    /* プレビュー用ダーク背景モード */
+    body.preview-dark {
+      background-color: #0f172a;
+      background-image: 
+        radial-gradient(circle at 20% 20%, rgba(30, 41, 59, 0.8) 0%, transparent 50%),
+        radial-gradient(circle at 80% 80%, rgba(15, 23, 42, 0.9) 0%, transparent 50%),
+        linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 24px 24px, 24px 24px;
+    }
+
+    /* プレビュー用グリーンバックモード */
+    body.preview-chroma {
+      background-color: #00b140;
+    }
+
+    /* 配信画面でどんな背景でも視認性を確保する縁取り＆シャドウ */
+    .text-outline {
+      text-shadow:
+        -2px -2px 0 #090d16,
+         2px -2px 0 #090d16,
+        -2px  2px 0 #090d16,
+         2px  2px 0 #090d16,
+         0px  4px 10px rgba(0, 0, 0, 0.85);
+    }
+
+    .text-outline-sm {
+      text-shadow:
+        -1.5px -1.5px 0 #090d16,
+         1.5px -1.5px 0 #090d16,
+        -1.5px  1.5px 0 #090d16,
+         1.5px  1.5px 0 #090d16,
+         0px  2px 6px rgba(0, 0, 0, 0.8);
+    }
+
+    .num-font {
+      font-family: var(--font-num);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ゲージの滑らかなアニメーション */
+    .gauge-bar {
+      transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    /* オーバーヒール時のシマー（光沢）アニメーション */
+    @keyframes shimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(200%); }
+    }
+
+    .overheal-shine::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 50%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+      animation: shimmer 2.2s infinite ease-in-out;
+    }
+
+    /* ダメージ/回復時のポップアニメーション */
+    @keyframes pulsePop {
+      0% { transform: scale(1); }
+      40% { transform: scale(1.12); }
+      100% { transform: scale(1); }
+    }
+    .pop-anim {
+      animation: pulsePop 0.28s ease-out;
+    }
+
+    /* OBSモード時は操作UIを完全に隠す */
+    body.obs-mode .control-ui {
+      display: none !important;
+    }
+    body.obs-mode .player-name-input {
+      pointer-events: none;
+      border-color: transparent !important;
+      background: transparent !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between select-none">
+
+  <!-- メインHUDエリア（OBSでキャプチャされる部分） -->
+  <main class="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-2">
+    <!-- 2カラム横並びレイアウト（スマホでも横並びを維持して比率確認しやすいようにgrid-cols-2） -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 items-start">
+      
+      <!-- PLAYER 1 CARD -->
+      <section id="p1-card" class="relative rounded-2xl p-3 sm:p-4 bg-slate-950/75 backdrop-blur-md border-2 border-slate-700/80 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
+        <!-- 上段：プレイヤー名 ＆ HP数値 -->
+        <div class="flex items-end justify-between gap-2 mb-2">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-1.5 mb-0.5">
+              <span class="inline-block w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]"></span>
+              <span class="text-[10px] sm:text-xs font-extrabold tracking-widest text-sky-300 uppercase text-outline-sm">PLAYER 1</span>
+            </div>
+            <input
+              id="p1-name"
+              type="text"
+              maxlength="18"
+              value="PLAYER 1"
+              aria-label="Player 1 Name"
+              class="player-name-input w-full bg-slate-900/60 hover:bg-slate-800/80 focus:bg-slate-800 text-white font-black text-lg sm:text-2xl tracking-wide px-2 py-0.5 rounded-lg border border-transparent focus:border-sky-400 outline-none transition text-outline-sm truncate"
+            />
+          </div>
+
+          <!-- 数値表示 -->
+          <div class="flex items-baseline gap-1.5 shrink-0">
+            <span id="p1-overheal-badge" class="hidden px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black tracking-wider bg-cyan-500/20 border border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.4)]">
+              OVER
+            </span>
+            <div id="p1-hp-wrap" class="flex items-baseline">
+              <span id="p1-hp" class="num-font text-4xl sm:text-5xl font-black text-white text-outline leading-none">120</span>
+              <span class="num-font text-sm sm:text-lg font-bold text-slate-300 ml-1 text-outline-sm">/120</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 体力ゲージ本体（120基準 ＋ 130〜180折り返しオーバーヒール） -->
+        <div class="relative w-full h-7 sm:h-9 rounded-xl bg-slate-900/95 p-1 border-2 border-slate-700/90 shadow-inner overflow-hidden">
+          <!-- 目盛りガイド（30, 60, 90の位置にうっすらライン） -->
+          <div class="absolute inset-0 z-20 pointer-events-none flex">
+            <div class="w-1/4 h-full border-r border-white/10"></div>
+            <div class="w-1/4 h-full border-r border-white/20"></div>
+            <div class="w-1/4 h-full border-r border-white/10"></div>
+            <div class="w-1/4 h-full"></div>
+          </div>
+
+          <!-- ベースゲージ（0〜120 -> 0%〜100%） -->
+          <div class="relative w-full h-full rounded-lg overflow-hidden bg-slate-950/80">
+            <div
+              id="p1-base-bar"
+              class="gauge-bar h-full rounded-lg bg-gradient-to-r from-emerald-500 to-green-400 shadow-[0_0_15px_rgba(16,185,129,0.5)]"
+              style="width: 100%;"
+            ></div>
+
+            <!-- オーバーヒール折り返しゲージ（120超過分 10〜60 -> 左から最大50%幅まで重なる） -->
+            <div
+              id="p1-over-bar"
+              class="gauge-bar overheal-shine absolute top-0 left-0 h-full rounded-r-lg bg-gradient-to-r from-cyan-400 via-sky-300 to-amber-300 border-r-2 border-white shadow-[0_0_18px_rgba(56,189,248,0.9)] z-10"
+              style="width: 0%;"
+            ></div>
+          </div>
+        </div>
+
+        <!-- 操作コントロール（OBSモード時は非表示） -->
+        <div class="control-ui mt-3 pt-2.5 border-t border-slate-800/90 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onclick="changeHp(1, -10)"
+            class="flex-1 py-2.5 px-3 rounded-xl font-black text-base sm:text-lg text-white bg-gradient-to-b from-rose-500 to-rose-700 hover:from-rose-400 hover:to-rose-600 active:scale-95 border border-rose-400/50 shadow-lg shadow-rose-950/50 transition cursor-pointer"
+          >
+            -10
+          </button>
+          <button
+            type="button"
+            onclick="resetPlayerHp(1)"
+            title="120にリセット"
+            class="py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm text-slate-200 bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600 transition cursor-pointer"
+          >
+            120
+          </button>
+          <button
+            type="button"
+            onclick="changeHp(1, 10)"
+            class="flex-1 py-2.5 px-3 rounded-xl font-black text-base sm:text-lg text-white bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 active:scale-95 border border-emerald-400/50 shadow-lg shadow-emerald-950/50 transition cursor-pointer"
+          >
+            +10
+          </button>
+        </div>
+      </section>
+
+      <!-- PLAYER 2 CARD -->
+      <section id="p2-card" class="relative rounded-2xl p-3 sm:p-4 bg-slate-950/75 backdrop-blur-md border-2 border-slate-700/80 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
+        <!-- 上段：プレイヤー名 ＆ HP数値 -->
+        <div class="flex items-end justify-between gap-2 mb-2">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-1.5 mb-0.5">
+              <span class="inline-block w-2.5 h-2.5 rounded-full bg-rose-400 shadow-[0_0_8px_#fb7185]"></span>
+              <span class="text-[10px] sm:text-xs font-extrabold tracking-widest text-rose-300 uppercase text-outline-sm">PLAYER 2</span>
+            </div>
+            <input
+              id="p2-name"
+              type="text"
+              maxlength="18"
+              value="PLAYER 2"
+              aria-label="Player 2 Name"
+              class="player-name-input w-full bg-slate-900/60 hover:bg-slate-800/80 focus:bg-slate-800 text-white font-black text-lg sm:text-2xl tracking-wide px-2 py-0.5 rounded-lg border border-transparent focus:border-rose-400 outline-none transition text-outline-sm truncate"
+            />
+          </div>
+
+          <!-- 数値表示 -->
+          <div class="flex items-baseline gap-1.5 shrink-0">
+            <span id="p2-overheal-badge" class="hidden px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black tracking-wider bg-cyan-500/20 border border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.4)]">
+              OVER
+            </span>
+            <div id="p2-hp-wrap" class="flex items-baseline">
+              <span id="p2-hp" class="num-font text-4xl sm:text-5xl font-black text-white text-outline leading-none">120</span>
+              <span class="num-font text-sm sm:text-lg font-bold text-slate-300 ml-1 text-outline-sm">/120</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 体力ゲージ本体（120基準 ＋ 130〜180折り返しオーバーヒール） -->
+        <div class="relative w-full h-7 sm:h-9 rounded-xl bg-slate-900/95 p-1 border-2 border-slate-700/90 shadow-inner overflow-hidden">
+          <!-- 目盛りガイド（30, 60, 90の位置にうっすらライン） -->
+          <div class="absolute inset-0 z-20 pointer-events-none flex">
+            <div class="w-1/4 h-full border-r border-white/10"></div>
+            <div class="w-1/4 h-full border-r border-white/20"></div>
+            <div class="w-1/4 h-full border-r border-white/10"></div>
+            <div class="w-1/4 h-full"></div>
+          </div>
+
+          <!-- ベースゲージ（0〜120 -> 0%〜100%） -->
+          <div class="relative w-full h-full rounded-lg overflow-hidden bg-slate-950/80">
+            <div
+              id="p2-base-bar"
+              class="gauge-bar h-full rounded-lg bg-gradient-to-r from-emerald-500 to-green-400 shadow-[0_0_15px_rgba(16,185,129,0.5)]"
+              style="width: 100%;"
+            ></div>
+
+            <!-- オーバーヒール折り返しゲージ（120超過分 10〜60 -> 左から最大50%幅まで重なる） -->
+            <div
+              id="p2-over-bar"
+              class="gauge-bar overheal-shine absolute top-0 left-0 h-full rounded-r-lg bg-gradient-to-r from-cyan-400 via-sky-300 to-amber-300 border-r-2 border-white shadow-[0_0_18px_rgba(56,189,248,0.9)] z-10"
+              style="width: 0%;"
+            ></div>
+          </div>
+        </div>
+
+        <!-- 操作コントロール（OBSモード時は非表示） -->
+        <div class="control-ui mt-3 pt-2.5 border-t border-slate-800/90 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onclick="changeHp(2, -10)"
+            class="flex-1 py-2.5 px-3 rounded-xl font-black text-base sm:text-lg text-white bg-gradient-to-b from-rose-500 to-rose-700 hover:from-rose-400 hover:to-rose-600 active:scale-95 border border-rose-400/50 shadow-lg shadow-rose-950/50 transition cursor-pointer"
+          >
+            -10
+          </button>
+          <button
+            type="button"
+            onclick="resetPlayerHp(2)"
+            title="120にリセット"
+            class="py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm text-slate-200 bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600 transition cursor-pointer"
+          >
+            120
+          </button>
+          <button
+            type="button"
+            onclick="changeHp(2, 10)"
+            class="flex-1 py-2.5 px-3 rounded-xl font-black text-base sm:text-lg text-white bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 active:scale-95 border border-emerald-400/50 shadow-lg shadow-emerald-950/50 transition cursor-pointer"
+          >
+            +10
+          </button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- 下部コントロールパネル（OBSモード時は完全に非表示） -->
+  <footer class="control-ui w-full max-w-4xl mx-auto px-3 sm:px-6 pb-6 pt-4">
+    <div class="rounded-2xl bg-slate-900/95 border border-slate-700/90 p-4 shadow-2xl text-slate-200">
+      
+      <!-- ステータス＆ルームID表示バー -->
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <span id="sync-dot" class="w-3 h-3 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="sync-status" class="text-xs sm:text-sm font-bold text-slate-300">同期準備中...</span>
+          <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-sky-300">
+            ROOM: <strong id="room-id-display" class="select-all">---</strong>
+          </span>
+        </div>
+
+        <!-- 背景プレビュー切替（OBS透過確認用） -->
+        <div class="flex items-center gap-1.5 text-xs">
+          <span class="text-slate-400 mr-1">背景確認:</span>
+          <button type="button" onclick="setBgMode('transparent')" id="bg-btn-transparent" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold transition cursor-pointer">透過</button>
+          <button type="button" onclick="setBgMode('dark')" id="bg-btn-dark" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition cursor-pointer">ダーク</button>
+          <button type="button" onclick="setBgMode('chroma')" id="bg-btn-chroma" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition cursor-pointer">緑背景</button>
+        </div>
+      </div>
+
+      <!-- アクションボタン群 -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <button
+          type="button"
+          onclick="copyShareUrl(false)"
+          class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-md transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
+          操作用共有URLをコピー
+        </button>
+
+        <button
+          type="button"
+          onclick="copyShareUrl(true)"
+          class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-md transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+          OBS用URL (ボタン非表示)
+        </button>
+
+        <button
+          type="button"
+          onclick="toggleObsMode()"
+          class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-bold text-xs sm:text-sm border border-slate-600 transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
+          UIを一時非表示
+        </button>
+
+        <div class="flex gap-2">
+          <button
+            type="button"
+            onclick="resetAll()"
+            class="flex-1 py-2.5 px-2.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 active:scale-95 text-white font-bold text-xs sm:text-sm transition cursor-pointer"
+          >
+            全員120に戻す
+          </button>
+          <button
+            type="button"
+            onclick="createNewRoom()"
+            class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-bold text-xs sm:text-sm border border-slate-600 transition cursor-pointer"
+            title="新しいルームIDを発行"
+          >
+            新規ルーム
+          </button>
+        </div>
+      </div>
+
+      <!-- 使い方ヒント -->
+      <p class="mt-3 text-[11px] text-slate-400 leading-relaxed">
+        ※ <strong>OBSでの使い方：</strong>「OBS用URL (ボタン非表示)」をコピーし、OBSのソース追加「ブラウザ」のURLに貼り付けてください（推奨サイズ: 幅 <code class="text-slate-300">1100</code> × 高さ <code class="text-slate-300">220</code>）。操作はスマホや別ブラウザで「操作用共有URL」を開いて行います。
+      </p>
+    </div>
+  </footer>
+
+  <!-- OBSモード解除用の控えめな復帰ボタン（OBSモード中に画面右下をホバーした時だけ薄く出現） -->
+  <button
+    id="exit-obs-btn"
+    type="button"
+    onclick="toggleObsMode()"
+    class="hidden fixed bottom-3 right-3 px-3 py-1.5 rounded-lg bg-slate-900/80 text-white text-xs font-bold border border-slate-600 opacity-0 hover:opacity-100 focus:opacity-100 transition-opacity z-50 cursor-pointer"
+  >
+    操作パネルを表示
+  </button>
+
+  <!-- トースト通知（alert()の代わり） -->
+  <div
+    id="toast"
+    class="fixed top-4 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl bg-slate-900/95 text-white text-xs sm:text-sm font-bold border border-sky-400/60 shadow-2xl opacity-0 pointer-events-none transition-all duration-300 z-50"
+  >
+    コピーしました！
+  </div>
+
+  <!-- Firebase SDK & アプリケーションロジック -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // --- 定数設定 ---
+    const MIN_HP = 0;
+    const BASE_MAX_HP = 120; // ゲージ100%基準値
+    const ABS_MAX_HP = 180;  // オーバーヒール上限値
+    const STEP_HP = 10;
+
+    // --- アプリケーション状態 ---
+    let state = {
+      p1Name: "PLAYER 1",
+      p1Hp: 120,
+      p2Name: "PLAYER 2",
+      p2Hp: 120,
+      updatedAt: Date.now()
+    };
+
+    let roomId = "";
+    let isObsMode = false;
+    let db = null;
+    let auth = null;
+    let currentUser = null;
+    let roomDocRef = null;
+    let unsubscribeSnapshot = null;
+    let isCloudReady = false;
+    let nameDebounceTimer = null;
+
+    // --- URLパラメータの解析 ---
+    function parseUrlParams() {
+      const params = new URLSearchParams(window.location.search);
+      let r = params.get("room");
+      if (!r) {
+        // ルームIDがない場合はランダムな6文字を生成してURLに付与
+        r = Math.random().toString(36).substring(2, 8).toUpperCase();
+        params.set("room", r);
+        const newUrl = `${window.location.pathname}?${params.toString()}`;
+        window.history.replaceState({}, "", newUrl);
+      }
+      roomId = r.replace(/[^a-zA-Z0-9_-]/g, "").substring(0, 24) || "ROOM01";
+      document.getElementById("room-id-display").textContent = roomId;
+
+      // OBSモード判定 (?obs=1)
+      if (params.get("obs") === "1") {
+        setObsMode(true, false);
+      } else {
+        // 通常操作時は初期背景をダークにして視認性を良くする（透過ボタンでいつでも切替可）
+        setBgMode("dark");
+      }
+    }
+
+    // --- UIレンダリング（ゲージ計算・色変化・アニメーション） ---
+    function renderUI(animatePlayer = null) {
+      updatePlayerCard(1, state.p1Name, state.p1Hp, animatePlayer === 1);
+      updatePlayerCard(2, state.p2Name, state.p2Hp, animatePlayer === 2);
+    }
+
+    function updatePlayerCard(playerNum, name, hp, shouldAnimate) {
+      const nameInput = document.getElementById(`p${playerNum}-name`);
+      const hpEl = document.getElementById(`p${playerNum}-hp`);
+      const hpWrap = document.getElementById(`p${playerNum}-hp-wrap`);
+      const baseBar = document.getElementById(`p${playerNum}-base-bar`);
+      const overBar = document.getElementById(`p${playerNum}-over-bar`);
+      const overBadge = document.getElementById(`p${playerNum}-overheal-badge`);
+      const cardEl = document.getElementById(`p${playerNum}-card`);
+
+      // 入力中でなければ名前を反映
+      if (document.activeElement !== nameInput) {
+        nameInput.value = name;
+      }
+
+      // 数値更新
+      const prevHp = parseInt(hpEl.textContent, 10);
+      hpEl.textContent = hp;
+
+      if (shouldAnimate || prevHp !== hp) {
+        hpWrap.classList.remove("pop-anim");
+        void hpWrap.offsetWidth; // reflow
+        hpWrap.classList.add("pop-anim");
+      }
+
+      // ゲージ幅計算
+      // 0〜120 -> 0%〜100%
+      const clampedBase = Math.min(Math.max(hp, 0), BASE_MAX_HP);
+      const basePercent = (clampedBase / BASE_MAX_HP) * 100;
+      baseBar.style.width = `${basePercent}%`;
+
+      // オーバーヒール計算（130〜180 -> 超過分10〜60を120基準の割合＝最大50%幅で左から折り返し）
+      if (hp > BASE_MAX_HP) {
+        const overAmount = Math.min(hp - BASE_MAX_HP, ABS_MAX_HP - BASE_MAX_HP); // 最大60
+        const overPercent = (overAmount / BASE_MAX_HP) * 100; // 最大50%
+        overBar.style.width = `${overPercent}%`;
+        overBadge.classList.remove("hidden");
+
+        // オーバーヒール時の文字色・カード枠強調
+        hpEl.className = "num-font text-4xl sm:text-5xl font-black text-cyan-300 text-outline leading-none";
+        cardEl.classList.add("border-cyan-400/80");
+        cardEl.classList.remove("border-slate-700/80", "border-rose-500/80");
+      } else {
+        overBar.style.width = "0%";
+        overBadge.classList.add("hidden");
+        cardEl.classList.remove("border-cyan-400/80");
+
+        // 通常HP帯によるベースゲージ＆文字色の変化
+        if (hp === 0) {
+          hpEl.className = "num-font text-4xl sm:text-5xl font-black text-rose-500 text-outline leading-none";
+          baseBar.className = "gauge-bar h-full rounded-lg bg-rose-700";
+          cardEl.classList.add("border-rose-500/80");
+          cardEl.classList.remove("border-slate-700/80");
+        } else if (hp <= 30) {
+          // ピンチ（レッド）
+          hpEl.className = "num-font text-4xl sm:text-5xl font-black text-rose-400 text-outline leading-none";
+          baseBar.className = "gauge-bar h-full rounded-lg bg-gradient-to-r from-rose-600 to-red-500 shadow-[0_0_15px_rgba(244,63,94,0.7)]";
+          cardEl.classList.add("border-slate-700/80");
+          cardEl.classList.remove("border-rose-500/80");
+        } else if (hp <= 60) {
+          // 注意（イエロー〜アンバー）
+          hpEl.className = "num-font text-4xl sm:text-5xl font-black text-amber-300 text-outline leading-none";
+          baseBar.className = "gauge-bar h-full rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 shadow-[0_0_15px_rgba(245,158,11,0.5)]";
+          cardEl.classList.add("border-slate-700/80");
+          cardEl.classList.remove("border-rose-500/80");
+        } else {
+          // 良好（エメラルドグリーン）
+          hpEl.className = "num-font text-4xl sm:text-5xl font-black text-white text-outline leading-none";
+          baseBar.className = "gauge-bar h-full rounded-lg bg-gradient-to-r from-emerald-500 to-green-400 shadow-[0_0_15px_rgba(16,185,129,0.5)]";
+          cardEl.classList.add("border-slate-700/80");
+          cardEl.classList.remove("border-rose-500/80");
+        }
+      }
+    }
+
+    // --- Firebase Firestore リアルタイム同期の初期化 ---
+    async function initCloudSync() {
+      const statusEl = document.getElementById("sync-status");
+      const dotEl = document.getElementById("sync-dot");
+
+      try {
+        // 環境変数からFirebase設定を取得
+        if (typeof __firebase_config === "undefined" || !__firebase_config) {
+          throw new Error("Firebase config not found");
+        }
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const appId = typeof __app_id !== "undefined" ? __app_id : "obs-boardgame-hp";
+        const app = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db = getFirestore(app);
+
+        // 認証を先に完了させる（RULE 3）
+        if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+        currentUser = auth.currentUser;
+
+        if (!currentUser) {
+          throw new Error("Authentication failed");
+        }
+
+        // 公開共有データパス（RULE 1: /artifacts/{appId}/public/data/{collectionName}/{documentId}）
+        roomDocRef = doc(db, "artifacts", appId, "public", "data", "hp_rooms", roomId);
+
+        // リアルタイムリスナー登録
+        unsubscribeSnapshot = onSnapshot(
+          roomDocRef,
+          (docSnap) => {
+            isCloudReady = true;
+            dotEl.className = "w-3 h-3 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]";
+            statusEl.textContent = "リアルタイム同期中";
+
+            if (docSnap.exists()) {
+              const data = docSnap.data();
+              state = {
+                p1Name: typeof data.p1Name === "string" ? data.p1Name : "PLAYER 1",
+                p1Hp: typeof data.p1Hp === "number" ? data.p1Hp : 120,
+                p2Name: typeof data.p2Name === "string" ? data.p2Name : "PLAYER 2",
+                p2Hp: typeof data.p2Hp === "number" ? data.p2Hp : 120,
+                updatedAt: data.updatedAt || Date.now()
+              };
+              renderUI();
+            } else {
+              // 初回アクセス時はデフォルト値でドキュメント作成
+              pushStateToCloud();
+            }
+          },
+          (error) => {
+            console.error("Firestore onSnapshot error:", error);
+            dotEl.className = "w-3 h-3 rounded-full bg-rose-500";
+            statusEl.textContent = "同期エラー（オフライン動作）";
+          }
+        );
+      } catch (err) {
+        console.warn("Cloud sync unavailable, running in local mode:", err);
+        dotEl.className = "w-3 h-3 rounded-full bg-amber-400";
+        statusEl.textContent = "ローカルモード（この画面のみで動作）";
+      }
+    }
+
+    // --- Firestoreへ状態を保存 ---
+    async function pushStateToCloud() {
+      state.updatedAt = Date.now();
+      if (!isCloudReady || !currentUser || !roomDocRef) return;
+      try {
+        await setDoc(roomDocRef, state, { merge: true });
+      } catch (err) {
+        console.error("Failed to sync state:", err);
+        showToast("同期の送信に失敗しました");
+      }
+    }
+
+    // --- 操作関数（グローバル公開） ---
+    window.changeHp = function (playerNum, delta) {
+      if (playerNum === 1) {
+        state.p1Hp = Math.min(ABS_MAX_HP, Math.max(MIN_HP, state.p1Hp + delta));
+      } else {
+        state.p2Hp = Math.min(ABS_MAX_HP, Math.max(MIN_HP, state.p2Hp + delta));
+      }
+      renderUI(playerNum);
+      pushStateToCloud();
+    };
+
+    window.resetPlayerHp = function (playerNum) {
+      if (playerNum === 1) {
+        state.p1Hp = BASE_MAX_HP;
+      } else {
+        state.p2Hp = BASE_MAX_HP;
+      }
+      renderUI(playerNum);
+      pushStateToCloud();
+    };
+
+    window.resetAll = function () {
+      state.p1Hp = BASE_MAX_HP;
+      state.p2Hp = BASE_MAX_HP;
+      renderUI();
+      pushStateToCloud();
+      showToast("両プレイヤーのHPを120にリセットしました");
+    };
+
+    window.createNewRoom = function () {
+      const newRoom = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const params = new URLSearchParams(window.location.search);
+      params.set("room", newRoom);
+      params.delete("obs");
+      window.location.search = params.toString();
+    };
+
+    window.copyShareUrl = function (forObs) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("room", roomId);
+      if (forObs) {
+        url.searchParams.set("obs", "1");
+      } else {
+        url.searchParams.delete("obs");
+      }
+      copyTextToClipboard(url.toString());
+      showToast(forObs ? "OBS用URL（ボタン非表示）をコピーしました！" : "操作用共有URLをコピーしました！");
+    };
+
+    window.toggleObsMode = function () {
+      setObsMode(!isObsMode, true);
+    };
+
+    function setObsMode(enable, updateUrl) {
+      isObsMode = enable;
+      const exitBtn = document.getElementById("exit-obs-btn");
+      if (enable) {
+        document.body.classList.add("obs-mode");
+        setBgMode("transparent");
+        exitBtn.classList.remove("hidden");
+      } else {
+        document.body.classList.remove("obs-mode");
+        exitBtn.classList.add("hidden");
+      }
+
+      if (updateUrl) {
+        const url = new URL(window.location.href);
+        if (enable) {
+          url.searchParams.set("obs", "1");
+        } else {
+          url.searchParams.delete("obs");
+        }
+        window.history.replaceState({}, "", url.toString());
+      }
+    }
+
+    window.setBgMode = function (mode) {
+      document.body.classList.remove("preview-dark", "preview-chroma");
+      const btns = ["transparent", "dark", "chroma"];
+      btns.forEach((b) => {
+        const el = document.getElementById(`bg-btn-${b}`);
+        if (!el) return;
+        if (b === mode) {
+          el.className = "px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold transition cursor-pointer";
+        } else {
+          el.className = "px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition cursor-pointer";
+        }
+      });
+
+      if (mode === "dark") {
+        document.body.classList.add("preview-dark");
+      } else if (mode === "chroma") {
+        document.body.classList.add("preview-chroma");
+      }
+    };
+
+    // クリップボードコピー（iFrame制限対応）
+    function copyTextToClipboard(text) {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand("copy");
+      } catch (err) {
+        console.error("Copy failed:", err);
+      }
+      document.body.removeChild(textarea);
+    }
+
+    // トースト表示
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById("toast");
+      toast.textContent = msg;
+      toast.classList.remove("opacity-0");
+      toast.classList.add("opacity-100");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove("opacity-100");
+        toast.classList.add("opacity-0");
+      }, 2500);
+    }
+
+    // プレイヤー名入力イベント（デバウンスして同期）
+    function setupNameInputs() {
+      const p1Input = document.getElementById("p1-name");
+      const p2Input = document.getElementById("p2-name");
+
+      const handleInput = () => {
+        state.p1Name = p1Input.value || "PLAYER 1";
+        state.p2Name = p2Input.value || "PLAYER 2";
+        clearTimeout(nameDebounceTimer);
+        nameDebounceTimer = setTimeout(() => {
+          pushStateToCloud();
+        }, 400);
+      };
+
+      p1Input.addEventListener("input", handleInput);
+      p2Input.addEventListener("input", handleInput);
+    }
+
+    // --- 初期化実行 ---
+    window.addEventListener("DOMContentLoaded", () => {
+      parseUrlParams();
+      setupNameInputs();
+      renderUI();
+      initCloudSync();
+    });
+  </script>
+</body>
+</html>
